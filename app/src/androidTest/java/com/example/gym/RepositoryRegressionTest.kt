@@ -35,6 +35,22 @@ class RepositoryRegressionTest {
     }
 
     @Test
+    fun restSettingsFollowDefaultAndPersistOverrides() {
+        assertEquals(60, repo.defaultRestSeconds)
+        repo.addExercise(1, "跟随默认", 3, "8")
+        repo.addExercise(1, "自定义休息", 3, "8", restSeconds = 90)
+        repo.updateDefaultRest(120)
+        reload()
+        val following = repo.templates[1]!!.first { it.name == "跟随默认" }
+        val custom = repo.templates[1]!!.first { it.name == "自定义休息" }
+        assertEquals(120, repo.effectiveRest(following))
+        assertEquals(90, repo.effectiveRest(custom))
+        repo.updateDefaultRest(60)
+        assertEquals(60, repo.effectiveRest(following))
+        assertEquals(90, repo.effectiveRest(custom))
+    }
+
+    @Test
     fun legacyUpgradePreservesTemplatesWeightsCompletionAndIds() {
         for (version in 1..3) {
             val exercise = JSONObject().put("id", 90).put("name", "自定义卧推")
@@ -114,6 +130,31 @@ class RepositoryRegressionTest {
     }
 
     @Test
+    fun deletingCycleTypeRemovesAllReferencesAndPersistsWithoutErasingHistory() {
+        repo.setMode(ScheduleMode.CYCLE)
+        repo.applyCyclePreset(CyclePreset.CUSTOM)
+        val slot = repo.addCycleSlot()!!
+        repo.addCycleExercise(slot, "删除类型的项目", 3, "8", 25.0)
+        val exercise = repo.cycleTemplates[slot]!!.single()
+        val today = DateUtils.dateKey(DateUtils.today())
+        repo.advanceSet(today, exercise.id, 3)
+        repo.appendCycleTraining(slot)
+        repo.appendCycleTraining(slot)
+        repo.alignTodayToNode(0)
+        val current = repo.cycleNodeAt(DateUtils.today())
+        repo.deleteCycleSlot(slot)
+        reload()
+        assertFalse(repo.availableCycleSlots().contains(slot))
+        assertFalse(repo.usedCycleSlots().contains(slot))
+        assertEquals(current, repo.cycleNodeAt(DateUtils.today()))
+        assertEquals(1, repo.completedSetCount(today, exercise.id))
+        assertEquals(25.0, repo.historyFor("删除类型的项目").single().weightKg, 0.0)
+        assertEquals(slot, repo.addCycleSlot())
+        assertTrue(repo.cycleTemplates[slot]!!.isEmpty())
+        assertEquals("", repo.cycleThemeFor(slot))
+    }
+
+    @Test
     fun clearedSlotsStayEmptyAcrossPresetsFamiliesAndReload() {
         repo.setMode(ScheduleMode.CYCLE)
         repo.clearCycleSlot(1)
@@ -136,6 +177,18 @@ class RepositoryRegressionTest {
         reload()
         repo.applyCyclePreset(CyclePreset.SPLIT3_R1)
         assertEquals(67.5, repo.cycleTemplates[1]!!.first { it.name == "史密斯卧推" }.weightKg!!, 0.0)
+    }
+
+    @Test
+    fun removingSequenceNodeKeepsTodayOrAdvancesToNextSurvivor() {
+        repo.setMode(ScheduleMode.CYCLE)
+        repo.alignTodayToNode(2)
+        repo.removeCycleNodeAt(0)
+        assertEquals(CycleNode.Training(3), repo.cycleNodeAt(DateUtils.today()))
+        repo.removeCycleNodeAt(1)
+        assertEquals(CycleNode.Rest, repo.cycleNodeAt(DateUtils.today()))
+        reload()
+        assertEquals(CycleNode.Rest, repo.cycleNodeAt(DateUtils.today()))
     }
 
     @Test

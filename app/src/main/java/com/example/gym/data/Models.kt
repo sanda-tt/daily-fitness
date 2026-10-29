@@ -3,18 +3,21 @@ package com.example.gym.data
 /**
  * 一个训练项目。
  *
- * @param sets      组数，0 表示不按组（如纯有氧、走路）
- * @param detail    每组规格，自由文本：
- *                  次数范围 "6～10"、时长 "30分钟"、步数 "12000～15000步" 等；
- *                  为空时仅按组数显示。
- * @param weightKg  当前训练重量（公斤），null 表示不记录重量。
+ * @param sets         组数，0 表示不按组（如纯有氧、走路）
+ * @param detail       每组规格，自由文本：
+ *                     次数范围 "6～10"、时长 "30分钟"、步数 "12000～15000步" 等；
+ *                     为空时仅按组数显示。
+ * @param weightKg     当前训练重量（公斤），null 表示不记录重量。
+ * @param restSeconds  组间歇（秒），null 表示跟随设置页的全局默认组歇；
+ *                     完成一组（非最后一组）后按此时长倒计时。
  */
 data class Exercise(
     val id: Long,
     val name: String,
     val sets: Int = 0,
     val detail: String = "",
-    val weightKg: Double? = null
+    val weightKg: Double? = null,
+    val restSeconds: Int? = null
 ) {
     /** 项目规格的展示文本，例如 "4×6～10"、"2组"、"30分钟" */
     val planText: String
@@ -43,6 +46,29 @@ data class WeightRecord(
 /** 重量数字格式化：整数不带小数，非整数保留原样（如 62.5） */
 fun formatWeight(kg: Double): String =
     if (kg % 1.0 == 0.0) kg.toLong().toString() else kg.toString()
+
+/**
+ * 组歇时长展示文本：
+ * 整分钟显示 "1分钟"、"1分30秒"，不足一分钟显示 "45秒"。
+ */
+fun formatRest(seconds: Int): String {
+    val s = seconds.coerceAtLeast(0)
+    val m = s / 60
+    val rem = s % 60
+    return when {
+        m > 0 && rem > 0 -> "${m}分${rem}秒"
+        m > 0 -> "${m}分钟"
+        else -> "${rem}秒"
+    }
+}
+
+/** 倒计时数字文本：90 -> "1:30"，45 -> "45" */
+fun formatCountdown(seconds: Int): String {
+    val s = seconds.coerceAtLeast(0)
+    val m = s / 60
+    val rem = s % 60
+    return if (m > 0) "$m:${rem.toString().padStart(2, '0')}" else "$rem"
+}
 
 /**
  * 计划分配模式。

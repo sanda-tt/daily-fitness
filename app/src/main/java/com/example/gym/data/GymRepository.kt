@@ -33,6 +33,11 @@ object GymRepository {
 
     private const val MAX_CYCLE_SLOTS = 8
 
+    /** 全局默认组歇（秒）：完成一组后自动倒计时，单项目可单独覆盖 */
+    const val DEFAULT_REST_SECONDS = 60
+    private const val MIN_REST_SECONDS = 10
+    const val MAX_REST_SECONDS = 600
+
     private var planVersion = 1
 
     private lateinit var prefs: android.content.SharedPreferences
@@ -74,7 +79,24 @@ object GymRepository {
     var cycleStartKey by mutableStateOf("")
         private set
 
+    /** 全局默认组歇（秒）；项目自身 restSeconds 为 null 时使用它 */
+    var defaultRestSeconds by mutableStateOf(DEFAULT_REST_SECONDS)
+        private set
+
     private var nextId = 1L
+
+    /** 设置全局默认组歇（秒），自动夹在合法区间 */
+    fun updateDefaultRest(seconds: Int) {
+        val value = seconds.coerceIn(MIN_REST_SECONDS, MAX_REST_SECONDS)
+        if (value == defaultRestSeconds) return
+        defaultRestSeconds = value
+        save()
+    }
+
+    /** 项目实际生效的组歇（秒）：项目自定义优先，否则取全局默认 */
+    fun effectiveRest(exercise: Exercise): Int =
+        exercise.restSeconds?.coerceIn(MIN_REST_SECONDS, MAX_REST_SECONDS)
+            ?: defaultRestSeconds
 
     private data class CycleContent(
         val templates: Map<Int, List<Exercise>>,
@@ -198,11 +220,12 @@ object GymRepository {
         name: String,
         sets: Int,
         detail: String,
-        weightKg: Double? = null
+        weightKg: Double? = null,
+        restSeconds: Int? = null
     ) {
         val id = nextId++
         templates = templates + (weekday to (templates[weekday].orEmpty() +
-            Exercise(id, name, sets, detail, weightKg)))
+            Exercise(id, name, sets, detail, weightKg, restSeconds?.takeIf { it > 0 })))
         if (weightKg != null) {
             appendWeightRecord(name, weightKg)
         } else {
@@ -409,6 +432,36 @@ object GymRepository {
         return slot
     }
 
+    /** 删除训练日类型及序列中对它的引用，保留打卡和重量历史。 */
+    fun deleteCycleSlot(slot: Int) {
+        if (slot !in availableCycleSlots()) return
+        val oldNodes = cycleNodes
+        val retained = oldNodes.indices.filter { index ->
+            (oldNodes[index] as? CycleNode.Training)?.slot != slot
+        }
+        retainCycleNodes(retained)
+        cycleTemplates = cycleTemplates - slot
+        cycleThemes = cycleThemes - slot
+        markCustom()
+    }
+
+    /** 编辑序列时保留今天的位置；今天被删则顺延到下一个保留节点。 */
+    private fun retainCycleNodes(retained: List<Int>) {
+        val oldNodes = cycleNodes
+        if (oldNodes.isNotEmpty() && retained.isNotEmpty() && cycleStartKey.isNotBlank()) {
+            val todayIndex = Math.floorMod(
+                DateUtils.daysBetween(DateUtils.parseKey(cycleStartKey), DateUtils.today()),
+                oldNodes.size
+            )
+            val nextIndex = (0 until oldNodes.size)
+                .map { (todayIndex + it) % oldNodes.size }
+                .first { it in retained }
+            val newIndex = retained.indexOf(nextIndex)
+            cycleStartKey = DateUtils.dateKey(DateUtils.today().apply { add(Calendar.DATE, -newIndex) })
+        }
+        cycleNodes = retained.map { oldNodes[it] }
+    }
+
     /** 自定义模式：序列末尾追加一个绑定指定槽位的训练日 */
     fun appendCycleTraining(slot: Int) {
         cycleNodes = cycleNodes + CycleNode.Training(slot)
@@ -424,18 +477,12 @@ object GymRepository {
     /** 自定义模式：删除序列中指定位置的节点；至少保留一个节点 */
     fun removeCycleNodeAt(index: Int) {
         if (index !in cycleNodes.indices || cycleNodes.size <= 1) return
-        cycleNodes = cycleNodes.filterIndexed { i, _ -> i != index }
+        retainCycleNodes(cycleNodes.indices.filter { it != index })
         markCustom()
     }
 
     private fun markCustom() {
         cyclePreset = CyclePreset.CUSTOM
-        save()
-    }
-
-    /** 循环起点重置为今天（序列第 0 个节点落在今天） */
-    fun resetCycleStartToToday() {
-        cycleStartKey = DateUtils.dateKey(DateUtils.today())
         save()
     }
 
@@ -457,11 +504,13 @@ object GymRepository {
         name: String,
         sets: Int,
         detail: String,
-        weightKg: Double? = null
+        weightKg: Double? = null,
+        restSeconds: Int? = null
     ) {
         val id = nextId++
         cycleTemplates = cycleTemplates +
-            (slot to (cycleTemplates[slot].orEmpty() + Exercise(id, name, sets, detail, weightKg)))
+            (slot to (cycleTemplates[slot].orEmpty() +
+                Exercise(id, name, sets, detail, weightKg, restSeconds?.takeIf { it > 0 })))
         if (weightKg != null) appendWeightRecord(name, weightKg) else save()
     }
 
@@ -587,6 +636,8 @@ object GymRepository {
             nextId = root.optLong("nextId", 1L)
             planVersion = root.optInt("planVersion", 1)
             scheduleMode = if (root.optInt("mode", 0) == 1) ScheduleMode.CYCLE else ScheduleMode.WEEKLY
+            defaultRestSeconds = root.optInt("defaultRest", DEFAULT_REST_SECONDS)
+                .coerceIn(MIN_REST_SECONDS, MAX_REST_SECONDS)
 
             val templatesJson = root.optJSONObject("templates")
             templates = if (templatesJson == null) {
@@ -731,6 +782,7 @@ object GymRepository {
         nextId = 1L
         planVersion = PLAN_VERSION
         scheduleMode = ScheduleMode.WEEKLY
+        defaultRestSeconds = DEFAULT_REST_SECONDS
         cyclePreset = CyclePreset.SPLIT3_R1
         cycleStartKey = ""
         cycleNodes = emptyList()
@@ -839,6 +891,7 @@ object GymRepository {
         root.put("nextId", nextId)
         root.put("planVersion", planVersion)
         root.put("mode", if (scheduleMode == ScheduleMode.CYCLE) 1 else 0)
+        root.put("defaultRest", defaultRestSeconds)
 
         val templatesJson = JSONObject()
         templates.forEach { (weekday, items) ->
@@ -934,6 +987,7 @@ object GymRepository {
         .put("sets", sets)
         .put("detail", detail)
         .put("weight", weightKg ?: JSONObject.NULL)
+        .put("rest", restSeconds ?: JSONObject.NULL)
 
     private fun JSONObject.toExercise(): Exercise {
         // 兼容旧版本 reps(数字) 字段
@@ -947,12 +1001,18 @@ object GymRepository {
         } else {
             null
         }
+        val rest = if (has("rest") && !isNull("rest")) {
+            optInt("rest").takeIf { it > 0 }
+        } else {
+            null
+        }
         return Exercise(
             id = getLong("id"),
             name = getString("name"),
             sets = optInt("sets", 0),
             detail = migratedDetail,
-            weightKg = weight
+            weightKg = weight,
+            restSeconds = rest
         )
     }
 }

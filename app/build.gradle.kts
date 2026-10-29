@@ -24,8 +24,8 @@ android {
         applicationId = "com.example.gym"
         minSdk = 24
         targetSdk = 37
-        versionCode = 9
-        versionName = "1.7.1"
+        versionCode = 10
+        versionName = "1.8"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

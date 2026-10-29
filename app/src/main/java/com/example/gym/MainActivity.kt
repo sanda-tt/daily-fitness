@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.example.gym.data.GymRepository
+import com.example.gym.data.RestTimer
 import com.example.gym.ui.ExerciseRecordScreen
 import com.example.gym.ui.RecordsHubScreen
 import com.example.gym.ui.SettingsScreen
@@ -46,6 +47,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         GymRepository.init(applicationContext)
+        RestTimer.init(applicationContext)
         enableEdgeToEdge()
         WindowCompat.getInsetsController(window, window.decorView)
             .isAppearanceLightStatusBars = true

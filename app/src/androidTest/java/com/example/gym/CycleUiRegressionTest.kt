@@ -75,12 +75,31 @@ class CycleUiRegressionTest {
     @Test
     fun clearDayThenChangePresetKeepsItEmpty() {
         openCleanSettings()
-        compose.onNode(hasScrollAction()).performScrollToNode(hasContentDescription("清空训练日 A计划"))
-        compose.onNodeWithContentDescription("清空训练日 A计划").performClick()
+        scrollToText("训练日 A")
+        if (compose.onAllNodesWithText("清空训练内容").fetchSemanticsNodes().isEmpty()) {
+            compose.onNodeWithText("训练日 A").performClick()
+        }
+        scrollToText("清空训练内容").performClick()
         compose.onNodeWithText("清空", useUnmergedTree = true).performClick()
         scrollToText("三分化 · 练6休1").performClick()
         compose.onNodeWithText("今日").performClick()
         compose.onNodeWithText("这天还没有安排训练项目\n去「设置」里添加吧").assertIsDisplayed()
         screenshot("cleared-today")
+    }
+
+    @Test
+    fun deleteTrainingTypeRequiresConfirmationAndRemovesIt() {
+        openCleanSettings()
+        scrollToText("自定义编排").performClick()
+        scrollToText("新增训练日类型").performClick()
+        scrollToText("训练日 D").assertIsDisplayed()
+        compose.onNodeWithContentDescription("删除训练日 D类型").performClick()
+        compose.onNodeWithText("删除训练日 D 类型？").assertIsDisplayed()
+        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithText("训练日 D").assertExists()
+        compose.onNodeWithContentDescription("删除训练日 D类型").performClick()
+        compose.onNodeWithText("删除", useUnmergedTree = true).performClick()
+        compose.onNodeWithText("训练日 D").assertDoesNotExist()
+        compose.runOnIdle { check(4 !in GymRepository.availableCycleSlots()) }
     }
 }

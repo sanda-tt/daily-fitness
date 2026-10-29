@@ -2,6 +2,11 @@ package com.example.gym.ui
 
 import android.os.Build
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
@@ -11,6 +16,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +49,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -73,6 +80,8 @@ import com.example.gym.R
 import com.example.gym.data.DateUtils
 import com.example.gym.data.Exercise
 import com.example.gym.data.GymRepository
+import com.example.gym.data.RestTimer
+import com.example.gym.data.formatCountdown
 import com.example.gym.data.formatWeight
 import com.example.gym.ui.theme.AppCardWhite
 import com.example.gym.ui.theme.AppCompletedGray
@@ -103,7 +112,11 @@ fun TodayScreen(
     val targetOf: (Exercise) -> Int = { it.sets.coerceAtLeast(1) }
     val doneCount = items.count { (counts[it.id] ?: 0) >= targetOf(it) }
 
-    Column(
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+    ) {
+      Column(
         modifier = Modifier
             .fillMaxSize()
     ) {
@@ -214,10 +227,25 @@ fun TodayScreen(
                             doneSets = doneSets,
                             targetSets = target,
                             onAdvance = {
-                                GymRepository.advanceSet(dateKey, exercise.id, target)
+                                val newDone = GymRepository.advanceSet(dateKey, exercise.id, target)
+                                if (newDone < target) {
+                                    // 还有下一组：开始组歇倒计时
+                                    RestTimer.start(
+                                        dateKey = dateKey,
+                                        exerciseId = exercise.id,
+                                        exerciseName = exercise.name,
+                                        seconds = GymRepository.effectiveRest(exercise),
+                                        nextSetNumber = newDone + 1
+                                    )
+                                } else {
+                                    // 最后一组完成，取消可能在跑的组歇
+                                    RestTimer.cancelFor(dateKey, exercise.id)
+                                }
                             },
                             onRetreat = {
                                 GymRepository.retreatSet(dateKey, exercise.id)
+                                // 撤回一组：取消本次组歇
+                                RestTimer.cancelFor(dateKey, exercise.id)
                             },
                             onOpenHistory = { onOpenRecord(exercise.name) }
                         )
@@ -229,12 +257,198 @@ fun TodayScreen(
                             )
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(if (RestTimer.state != null) 98.dp else 8.dp))
                 }
             }
         }
 
         Spacer(Modifier.height(12.dp))
+    }
+
+      // 组歇倒计时：悬浮在底部
+      RestTimerOverlay(
+          modifier = Modifier
+              .align(Alignment.BottomCenter)
+      )
+    }
+}
+
+/**
+ * 组歇倒计时浮层：底部滑入的悬浮卡片，带进出动画。
+ */
+@Composable
+private fun RestTimerOverlay(modifier: Modifier = Modifier) {
+    val current = RestTimer.state
+    // 退出动画期间保留最后一个状态，避免卡片内容瞬间消失
+    var lastState by remember { mutableStateOf<RestTimer.State?>(null) }
+    LaunchedEffect(current) {
+        if (current != null) lastState = current
+    }
+
+    AnimatedVisibility(
+        visible = current != null,
+        enter = slideInVertically(
+            initialOffsetY = { it + 40 },
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            )
+        ) + fadeIn(),
+        exit = slideOutVertically(
+            targetOffsetY = { it + 40 },
+            animationSpec = tween(240)
+        ) + fadeOut(),
+        modifier = modifier
+    ) {
+        lastState?.let { RestTimerCard(it) }
+    }
+}
+
+/**
+ * 组歇倒计时卡片：
+ * 左侧环形进度（点击暂停 / 继续），中间项目名与下一组提示，
+ * 右侧「+15s」加时与「跳过」；结束态显示「休息结束」对勾。
+ */
+@Composable
+private fun RestTimerCard(state: RestTimer.State) {
+    val remaining = RestTimer.remainingSeconds
+    val total = state.totalSeconds.coerceAtLeast(1)
+    val targetFraction = if (state.finished) 1f else remaining.toFloat() / total
+    val fraction by animateFloatAsState(
+        targetValue = targetFraction,
+        animationSpec = tween(if (state.running) 420 else 220),
+        label = "restFraction"
+    )
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = AppCardWhite),
+        elevation = CardDefaults.cardElevation(defaultElevation = 14.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // 左：环形进度（点击暂停 / 继续）
+            Box(
+                modifier = Modifier
+                    .size(50.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = !state.finished) { RestTimer.togglePause() },
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val stroke = 4.dp.toPx()
+                    val inset = stroke / 2f
+                    val diameter = size.minDimension - stroke
+                    drawCircle(
+                        color = AppPinkSoft,
+                        radius = diameter / 2f,
+                        center = center,
+                        style = Stroke(stroke)
+                    )
+                    drawArc(
+                        color = if (state.finished) AppGold else AppPink,
+                        startAngle = -90f,
+                        sweepAngle = fraction * 360f,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = Size(diameter, diameter),
+                        style = Stroke(stroke, cap = StrokeCap.Round)
+                    )
+                }
+                when {
+                    state.finished -> Icon(
+                        painter = painterResource(R.drawable.ic_check),
+                        contentDescription = null,
+                        tint = AppGold,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    !state.running -> Icon(
+                        painter = painterResource(R.drawable.ic_timer),
+                        contentDescription = "已暂停，点击继续",
+                        tint = AppPink,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    else -> Text(
+                        text = formatCountdown(remaining),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppPink
+                    )
+                }
+            }
+
+            Spacer(Modifier.width(14.dp))
+
+            // 中：项目名 + 状态提示
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (state.finished) "休息结束" else state.exerciseName,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppTextDark,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = when {
+                        state.finished -> "开始下一组吧"
+                        !state.running -> "已暂停 · 点击圆环继续"
+                        state.nextSetNumber > 1 -> "下一组：第 ${state.nextSetNumber} 组"
+                        else -> "下一组"
+                    },
+                    fontSize = 12.5.sp,
+                    color = if (state.finished) AppGold else AppTextGray,
+                    maxLines = 1
+                )
+            }
+
+            Spacer(Modifier.width(8.dp))
+
+            // 右：+15s
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(AppPinkSoft)
+                    .clickable { RestTimer.addExtra() }
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = "+15s",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = AppPinkDeep
+                )
+            }
+
+            Spacer(Modifier.width(8.dp))
+
+            // 右：跳过 / 关闭
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(if (state.finished) AppGold else AppPink)
+                    .clickable { RestTimer.skip() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(
+                        if (state.finished) R.drawable.ic_close else R.drawable.ic_fast_forward
+                    ),
+                    contentDescription = if (state.finished) "关闭" else "跳过休息",
+                    tint = AppCardWhite,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
     }
 }
 
@@ -253,6 +467,9 @@ private fun SwipeExerciseRow(
     onOpenHistory: () -> Unit
 ) {
     val completed = doneSets >= targetSets
+    val advance by rememberUpdatedState(onAdvance)
+    val retreat by rememberUpdatedState(onRetreat)
+    val openHistory by rememberUpdatedState(onOpenHistory)
     val hasSets = exercise.sets > 0
 
     var offsetX by remember(exercise.id) { mutableFloatStateOf(0f) }
@@ -370,15 +587,15 @@ private fun SwipeExerciseRow(
                 .fillMaxSize()
                 .offset { IntOffset(offsetX.roundToInt(), 0) }
                 .background(AppCardWhite)
-                .pointerInput(exercise.id, doneSets) {
+                .pointerInput(exercise.id, doneSets, targetSets) {
                     detectHorizontalDragGestures(
                         onDragEnd = {
                             val current = offsetX
                             scope.launch {
                                 if (current <= -thresholdPx && doneSets < targetSets) {
-                                    onAdvance()
+                                    advance()
                                 } else if (current >= thresholdPx && doneSets > 0) {
-                                    onRetreat()
+                                    retreat()
                                 }
                                 animate(
                                     initialValue = current,
@@ -386,14 +603,15 @@ private fun SwipeExerciseRow(
                                     animationSpec = tween(220)
                                 ) { value, _ -> offsetX = value }
                             }
-                        }
+                        },
+                        onDragCancel = { offsetX = 0f }
                     ) { change, dragAmount ->
                         change.consume()
                         offsetX = (offsetX + dragAmount).coerceIn(-maxDragPx, maxDragPx)
                     }
                 }
                 .pointerInput(exercise.id) {
-                    detectTapGestures(onTap = { onOpenHistory() })
+                    detectTapGestures(onTap = { openHistory() })
                 }
                 .padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically

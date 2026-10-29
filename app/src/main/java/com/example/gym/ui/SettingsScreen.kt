@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +70,7 @@ import com.example.gym.data.Exercise
 import com.example.gym.data.GymRepository
 import com.example.gym.data.ScheduleMode
 import com.example.gym.data.cycleSlotTitle
+import com.example.gym.data.formatRest
 import com.example.gym.data.formatWeight
 import com.example.gym.data.slotLabel
 import com.example.gym.ui.theme.AppCardWhite
@@ -144,6 +146,7 @@ fun SettingsScreen(
     var expandedSlot by remember(mode) { mutableStateOf(initialExpanded()) }
     var dialogState by remember { mutableStateOf<DialogState?>(null) }
     var clearDialogSlot by remember { mutableStateOf<Int?>(null) }
+    var deleteDialogSlot by remember { mutableStateOf<Int?>(null) }
     var pickSlotDialog by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
@@ -234,7 +237,12 @@ fun SettingsScreen(
                 ScheduleModeCard(mode)
             }
 
-            // 循环模式：节奏预设 + 序列编排 + 起点
+            // 默认组间歇
+            item {
+                DefaultRestCard()
+            }
+
+            // 循环模式：节奏预设 + 序列编排
             if (mode == ScheduleMode.CYCLE) {
                 item {
                     CyclePresetCard()
@@ -243,9 +251,6 @@ fun SettingsScreen(
                     CycleSequenceCard(
                         onPickSlot = { pickSlotDialog = true }
                     )
-                }
-                item {
-                    CycleStartCard()
                 }
             }
 
@@ -360,23 +365,23 @@ fun SettingsScreen(
                             }
                             Spacer(Modifier.weight(1f))
                             Text(
-                                text = if (list.isEmpty()) "休息" else "${list.size} 项",
+                                text = if (list.isEmpty() && mode == ScheduleMode.WEEKLY) "休息" else "${list.size} 项",
                                 fontSize = 14.sp,
                                 color = AppTextGray
                             )
                             Spacer(Modifier.width(6.dp))
-                            // 一键清空整天计划
-                            if (list.isNotEmpty()) {
+                            // 删除训练日类型；按周模式没有可删除的星期类型。
+                            if (mode == ScheduleMode.CYCLE) {
                                 Box(
                                     modifier = Modifier
                                         .size(40.dp)
                                         .clip(RoundedCornerShape(50))
-                                        .clickable { clearDialogSlot = day.key },
+                                        .clickable { deleteDialogSlot = day.key },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         painter = painterResource(R.drawable.ic_delete),
-                                        contentDescription = "清空${day.title}计划",
+                                        contentDescription = "删除${day.title}类型",
                                         tint = AppTextGray,
                                         modifier = Modifier.size(19.dp)
                                     )
@@ -488,6 +493,14 @@ fun SettingsScreen(
                                 }
                                 if (isReorderSource && insertIndex == list.size) {
                                     InsertionLine()
+                                }
+                                if (list.isNotEmpty()) {
+                                    TextButton(
+                                        onClick = { clearDialogSlot = day.key },
+                                        modifier = Modifier.padding(start = 10.dp)
+                                    ) {
+                                        Text("清空训练内容", color = AppTextGray)
+                                    }
                                 }
                                 Row(
                                     modifier = Modifier
@@ -666,6 +679,31 @@ fun SettingsScreen(
         )
     }
 
+    deleteDialogSlot?.let { slot ->
+        val title = cycleSlotTitle(slot)
+        val references = GymRepository.cycleNodes.count {
+            it is CycleNode.Training && it.slot == slot
+        }
+        AlertDialog(
+            onDismissRequest = { deleteDialogSlot = null },
+            title = { Text("删除$title 类型？") },
+            text = {
+                Text("将删除该训练日的主题和全部训练项目，并移除循环序列中的 $references 个对应节点。历史打卡和重量记录会保留。${if (references > 0) "循环安排可能发生变化。" else ""}")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    GymRepository.deleteCycleSlot(slot)
+                    if (expandedSlot == slot) expandedSlot = null
+                    dayRects.remove(slot)
+                    deleteDialogSlot = null
+                }) { Text("删除", color = AppPinkDeep, fontWeight = FontWeight.Medium) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteDialogSlot = null }) { Text("取消", color = AppTextGray) }
+            }
+        )
+    }
+
     dialogState?.let { state ->
         ExerciseEditDialog(
             mode = mode,
@@ -762,6 +800,142 @@ private fun ModeOption(
             )
         }
     }
+}
+
+// ---------------- 默认组间歇 ----------------
+
+/** 常用组歇快捷选项（秒） */
+private val REST_QUICK_SECONDS = listOf(30, 60, 90, 120, 180)
+
+@Composable
+private fun DefaultRestCard() {
+    val current = GymRepository.defaultRestSeconds
+    var customDialogOpen by remember { mutableStateOf(false) }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = AppCardWhite),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "默认组间歇",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = AppTextDark
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = "完成一组后自动开始倒计时；单个项目可在编辑时单独设置",
+                fontSize = 12.sp,
+                color = AppTextGray
+            )
+            Spacer(Modifier.height(13.dp))
+            FlowRow(
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(9.dp),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(9.dp)
+            ) {
+                REST_QUICK_SECONDS.forEach { seconds ->
+                    RestChip(
+                        text = formatRest(seconds),
+                        selected = current == seconds,
+                        onClick = { GymRepository.updateDefaultRest(seconds) }
+                    )
+                }
+                RestChip(
+                    text = if (current !in REST_QUICK_SECONDS) formatRest(current) else "自定义",
+                    selected = current !in REST_QUICK_SECONDS,
+                    onClick = { customDialogOpen = true }
+                )
+            }
+        }
+    }
+
+    if (customDialogOpen) {
+        CustomRestDialog(
+            initial = current,
+            onDismiss = { customDialogOpen = false },
+            onConfirm = {
+                GymRepository.updateDefaultRest(it)
+                customDialogOpen = false
+            }
+        )
+    }
+}
+
+/** 组歇选项小胶囊 */
+@Composable
+private fun RestChip(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .then(
+                if (selected) Modifier.background(AppPink)
+                else Modifier
+                    .background(AppPinkSoft.copy(alpha = 0.5f))
+                    .border(1.dp, AppPink.copy(alpha = 0.35f), RoundedCornerShape(50))
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    ) {
+        Text(
+            text = text,
+            fontSize = 13.5.sp,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            color = if (selected) Color.White else AppPinkDeep
+        )
+    }
+}
+
+/** 自定义组歇对话框：输入秒数 */
+@Composable
+private fun CustomRestDialog(
+    initial: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit
+) {
+    var field by remember { mutableStateOf(initial.toString()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("自定义组间歇") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = field,
+                    onValueChange = { field = it.filter { ch -> ch.isDigit() }.take(3) },
+                    label = { Text("时长（秒）") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "范围 10～600 秒，例如 90 秒",
+                    fontSize = 12.sp,
+                    color = AppTextGray
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val value = field.toIntOrNull()
+                if (value != null && value in 10..600) onConfirm(value)
+            }) {
+                Text("确定", color = AppPink, fontWeight = FontWeight.Medium)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消", color = AppTextGray)
+            }
+        }
+    )
 }
 
 // ---------------- 循环节奏预设 ----------------
@@ -977,46 +1151,6 @@ private fun SmallDashedButton(
     }
 }
 
-// ---------------- 循环起点 ----------------
-
-@Composable
-private fun CycleStartCard() {
-    val start = DateUtils.parseKey(GymRepository.cycleStartKey)
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = AppCardWhite),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = "循环起点",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = AppTextDark
-                )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = "${DateUtils.fullDate(start)} · 序列从该日逐日推进，与周几无关",
-                    fontSize = 12.sp,
-                    color = AppTextGray
-                )
-            }
-            TextButton(onClick = { GymRepository.resetCycleStartToToday() }) {
-                Text("重置为今天", color = AppPink, fontWeight = FontWeight.Medium)
-            }
-        }
-    }
-}
-
 // ---------------- 选择槽位对话框 ----------------
 
 @Composable
@@ -1099,6 +1233,11 @@ private fun ExerciseRow(
     onDragCancel: () -> Unit
 ) {
     var rowCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val currentToContainer by rememberUpdatedState(toContainer)
+    val currentDragStart by rememberUpdatedState(onDragStart)
+    val currentDrag by rememberUpdatedState(onDrag)
+    val currentDragEnd by rememberUpdatedState(onDragEnd)
+    val currentDragCancel by rememberUpdatedState(onDragCancel)
 
     DisposableEffect(slot, exercise.id) {
         onDispose(onRowDisposed)
@@ -1116,15 +1255,15 @@ private fun ExerciseRow(
                 detectDragGesturesAfterLongPress(
                     onDragStart = { offset ->
                         val coords = rowCoords ?: return@detectDragGesturesAfterLongPress
-                        toContainer(coords, offset)?.let(onDragStart)
+                        currentToContainer(coords, offset)?.let(currentDragStart)
                     },
                     onDrag = { change, _ ->
                         change.consume()
                         val coords = rowCoords ?: return@detectDragGesturesAfterLongPress
-                        toContainer(coords, change.position)?.let(onDrag)
+                        currentToContainer(coords, change.position)?.let(currentDrag)
                     },
-                    onDragEnd = onDragEnd,
-                    onDragCancel = onDragCancel
+                    onDragEnd = { currentDragEnd() },
+                    onDragCancel = { currentDragCancel() }
                 )
             }
             .clickable(onClick = onClick)
@@ -1188,6 +1327,9 @@ private fun ExerciseEditDialog(
             )
         )
     }
+    // 组歇：null=跟随全局默认
+    var restSelection by remember { mutableStateOf(existing?.restSeconds) }
+    var restPickerOpen by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1236,6 +1378,41 @@ private fun ExerciseEditDialog(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                 )
+                Spacer(Modifier.height(12.dp))
+                // 组间歇：点击选择
+                val defaultRest = GymRepository.defaultRestSeconds
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(1.dp, AppDivider, RoundedCornerShape(12.dp))
+                        .clickable { restPickerOpen = true }
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_timer),
+                        contentDescription = null,
+                        tint = AppPink,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "组间歇",
+                        fontSize = 14.sp,
+                        color = AppTextDark
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = if (restSelection == null)
+                            "默认 · ${formatRest(defaultRest)}"
+                        else
+                            formatRest(restSelection!!),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = AppPink
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 val previewWeight = weightField.text.toDoubleOrNull()
                 val preview = Exercise(
@@ -1265,11 +1442,13 @@ private fun ExerciseEditDialog(
                 if (existing == null) {
                     if (mode == ScheduleMode.WEEKLY) {
                         GymRepository.addExercise(
-                            slot, name.trim(), setsValue, detailValue, weightValue
+                            slot, name.trim(), setsValue, detailValue, weightValue,
+                            restSeconds = restSelection
                         )
                     } else {
                         GymRepository.addCycleExercise(
-                            slot, name.trim(), setsValue, detailValue, weightValue
+                            slot, name.trim(), setsValue, detailValue, weightValue,
+                            restSeconds = restSelection
                         )
                     }
                 } else {
@@ -1277,7 +1456,8 @@ private fun ExerciseEditDialog(
                         name = name.trim(),
                         sets = setsValue,
                         detail = detailValue,
-                        weightKg = weightValue
+                        weightKg = weightValue,
+                        restSeconds = restSelection
                     )
                     if (mode == ScheduleMode.WEEKLY) {
                         GymRepository.updateExercise(slot, updated)
@@ -1332,4 +1512,79 @@ private fun ExerciseEditDialog(
             }
         }
     )
+
+    // 组歇选择（二级对话框）
+    if (restPickerOpen) {
+        RestPickerDialog(
+            current = restSelection,
+            onDismiss = { restPickerOpen = false },
+            onPick = {
+                restSelection = it
+                restPickerOpen = false
+            }
+        )
+    }
+}
+
+/**
+ * 项目组歇选择：跟随默认 / 常用时长 / 自定义。
+ * @param current null 表示当前跟随默认
+ */
+@Composable
+private fun RestPickerDialog(
+    current: Int?,
+    onDismiss: () -> Unit,
+    onPick: (Int?) -> Unit
+) {
+    val defaultRest = GymRepository.defaultRestSeconds
+    var customOpen by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("组间歇") },
+        text = {
+            Column {
+                FlowRow(
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(9.dp),
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(9.dp)
+                ) {
+                    RestChip(
+                        text = "默认 · ${formatRest(defaultRest)}",
+                        selected = current == null,
+                        onClick = { onPick(null) }
+                    )
+                    REST_QUICK_SECONDS.forEach { seconds ->
+                        RestChip(
+                            text = formatRest(seconds),
+                            selected = current == seconds,
+                            onClick = { onPick(seconds) }
+                        )
+                    }
+                    RestChip(
+                        text = current?.takeIf { it !in REST_QUICK_SECONDS }
+                            ?.let { formatRest(it) } ?: "自定义",
+                        selected = current != null && current !in REST_QUICK_SECONDS,
+                        onClick = { customOpen = true }
+                    )
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("关闭", color = AppTextGray)
+            }
+        }
+    )
+
+    if (customOpen) {
+        CustomRestDialog(
+            initial = current ?: defaultRest,
+            onDismiss = { customOpen = false },
+            onConfirm = {
+                onPick(it)
+                customOpen = false
+            }
+        )
+    }
 }
