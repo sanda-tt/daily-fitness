@@ -51,6 +51,23 @@ class RepositoryRegressionTest {
     }
 
     @Test
+    fun weeklyNoteSurvivesReloadAndDoesNotChangeCopiesOrHistory() {
+        val monday = DateUtils.parseKey("2026-10-19")
+        val dateKey = DateUtils.dateKey(monday)
+        repo.addExercise(1, "器械推胸", 3, "8", 35.0, 90, note = "座椅 3 档")
+        val original = repo.itemsForDate(monday).last()
+        repo.copyExerciseTo(2, original)
+        repo.advanceSet(dateKey, original.id, original.sets)
+        repo.updateExerciseNote(monday, original.id, "  插销第 6 孔\n座椅 4 档  ")
+        reload()
+        val nextMonday = DateUtils.parseKey("2026-10-26")
+        assertEquals(original.copy(note = "插销第 6 孔\n座椅 4 档"), repo.itemsForDate(nextMonday).last())
+        assertEquals("座椅 3 档", repo.templates[2]!!.last().note)
+        assertEquals(1, repo.completedSetCount(dateKey, original.id))
+        assertEquals(35.0, repo.historyFor(original.name).single().weightKg, 0.0)
+    }
+
+    @Test
     fun legacyUpgradePreservesTemplatesWeightsCompletionAndIds() {
         for (version in 1..3) {
             val exercise = JSONObject().put("id", 90).put("name", "自定义卧推")
@@ -63,6 +80,7 @@ class RepositoryRegressionTest {
             prefs.edit().putString("data", root.toString()).commit()
             reload()
             assertEquals("自定义卧推", repo.templates[1]!!.single().name)
+            assertEquals("", repo.templates[1]!!.single().note)
             assertEquals(90L, repo.templates[1]!!.single().id)
             assertEquals(1, repo.completedSetCount("2026-10-19", 150))
             assertEquals(42.5, repo.historyFor("自定义卧推").single().weightKg, 0.0)
@@ -94,7 +112,7 @@ class RepositoryRegressionTest {
     @Test
     fun splitFamiliesKeepIndependentEditedContentsAcrossReload() {
         repo.setMode(ScheduleMode.CYCLE)
-        repo.addCycleExercise(1, "我的推日项目", 3, "8")
+        repo.addCycleExercise(1, "我的推日项目", 3, "8", note = "第 2 孔")
         val pushIds = repo.cycleTemplates[1]!!.map { it.id }
         repo.applyCyclePreset(CyclePreset.SPLIT2_R1)
         assertEquals("上肢", repo.cycleThemeFor(1))
@@ -104,7 +122,11 @@ class RepositoryRegressionTest {
         reload()
         repo.applyCyclePreset(CyclePreset.SPLIT3_R2)
         assertEquals(pushIds, repo.cycleTemplates[1]!!.map { it.id })
+        val today = DateUtils.today()
+        assertEquals("第 2 孔", repo.itemsForDate(today).last().note)
+        repo.updateExerciseNote(today, pushIds.last(), "  ")
         reload()
+        assertEquals("", repo.itemsForDate(today).last().note)
         repo.applyCyclePreset(CyclePreset.SPLIT2_R2)
         assertTrue(repo.cycleTemplates[1]!!.any { it.name == "我的上肢项目" })
         assertEquals(5, repo.cycleNodes.size)

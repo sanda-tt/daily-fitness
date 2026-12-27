@@ -23,8 +23,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -59,6 +61,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1277,26 +1280,41 @@ private fun ExerciseRow(
             modifier = Modifier.size(19.dp)
         )
         Spacer(Modifier.width(12.dp))
-        Text(
-            text = exercise.name,
-            fontSize = 15.sp,
-            color = AppTextDark
-        )
-        Spacer(Modifier.weight(1f))
-        exercise.weightKg?.let {
-            Text(
-                text = "${formatWeight(it)}kg",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = AppPink
-            )
-            Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = exercise.name,
+                    fontSize = 15.sp,
+                    color = AppTextDark
+                )
+                Spacer(Modifier.weight(1f))
+                exercise.weightKg?.let {
+                    Text(
+                        text = "${formatWeight(it)}kg",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = AppPink
+                    )
+                    Spacer(Modifier.width(10.dp))
+                }
+                Text(
+                    text = exercise.planText,
+                    fontSize = 14.sp,
+                    color = AppTextGray
+                )
+            }
+            if (exercise.note.isNotBlank()) {
+                Text(
+                    text = exercise.note.replace('\n', ' '),
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = AppTextDark.copy(alpha = 0.68f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 3.dp)
+                )
+            }
         }
-        Text(
-            text = exercise.planText,
-            fontSize = 14.sp,
-            color = AppTextGray
-        )
         Spacer(Modifier.width(8.dp))
         Icon(
             painter = painterResource(R.drawable.ic_drag),
@@ -1318,6 +1336,7 @@ private fun ExerciseEditDialog(
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var sets by remember { mutableStateOf(existing?.sets?.takeIf { it > 0 }?.toString() ?: "") }
     var detail by remember { mutableStateOf(existing?.detail ?: "") }
+    var note by remember { mutableStateOf(existing?.note.orEmpty()) }
     var weightField by remember {
         val initial = existing?.weightKg?.let { formatWeight(it) } ?: ""
         mutableStateOf(
@@ -1337,11 +1356,12 @@ private fun ExerciseEditDialog(
             Text(if (existing == null) "添加项目" else "编辑项目")
         },
         text = {
-            Column {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("项目名称") },
+                    modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
                 Spacer(Modifier.height(12.dp))
@@ -1375,6 +1395,7 @@ private fun ExerciseEditDialog(
                         }
                     },
                     label = { Text("重量 kg（可空，改动后自动记录）") },
+                    modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                 )
@@ -1413,6 +1434,8 @@ private fun ExerciseEditDialog(
                         color = AppPink
                     )
                 }
+                Spacer(Modifier.height(12.dp))
+                ExerciseNoteField(value = note, onValueChange = { note = it })
                 Spacer(Modifier.height(10.dp))
                 val previewWeight = weightField.text.toDoubleOrNull()
                 val preview = Exercise(
@@ -1424,11 +1447,14 @@ private fun ExerciseEditDialog(
                 )
                 val previewText = listOfNotNull(
                     preview.weightText.ifBlank { null },
-                    preview.planText.ifBlank { null }
+                    preview.planText.ifBlank { null },
+                    note.trim().replace('\n', ' ').ifBlank { null }
                 ).joinToString("  ").ifBlank { "仅项目名称" }
                 Text(
                     text = "显示效果：$previewText",
                     fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     color = AppTextGray
                 )
             }
@@ -1443,12 +1469,14 @@ private fun ExerciseEditDialog(
                     if (mode == ScheduleMode.WEEKLY) {
                         GymRepository.addExercise(
                             slot, name.trim(), setsValue, detailValue, weightValue,
-                            restSeconds = restSelection
+                            restSeconds = restSelection,
+                            note = note
                         )
                     } else {
                         GymRepository.addCycleExercise(
                             slot, name.trim(), setsValue, detailValue, weightValue,
-                            restSeconds = restSelection
+                            restSeconds = restSelection,
+                            note = note
                         )
                     }
                 } else {
@@ -1457,7 +1485,8 @@ private fun ExerciseEditDialog(
                         sets = setsValue,
                         detail = detailValue,
                         weightKg = weightValue,
-                        restSeconds = restSelection
+                        restSeconds = restSelection,
+                        note = note
                     )
                     if (mode == ScheduleMode.WEEKLY) {
                         GymRepository.updateExercise(slot, updated)

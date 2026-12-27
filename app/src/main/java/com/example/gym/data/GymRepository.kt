@@ -119,12 +119,29 @@ object GymRepository {
         load()
     }
 
-    fun itemsForDate(calendar: Calendar): List<Exercise> = when (scheduleMode) {
-        ScheduleMode.WEEKLY ->
-            templates[DateUtils.weekdayIndex(calendar)].orEmpty()
-        ScheduleMode.CYCLE ->
-            (cycleNodeAt(calendar) as? CycleNode.Training)?.let { cycleTemplates[it.slot].orEmpty() }
-                .orEmpty()
+    private fun slotForDate(calendar: Calendar): Int? = when (scheduleMode) {
+        ScheduleMode.WEEKLY -> DateUtils.weekdayIndex(calendar)
+        ScheduleMode.CYCLE -> (cycleNodeAt(calendar) as? CycleNode.Training)?.slot
+    }
+
+    private fun itemsForSlot(slot: Int): List<Exercise> = when (scheduleMode) {
+        ScheduleMode.WEEKLY -> templates[slot].orEmpty()
+        ScheduleMode.CYCLE -> cycleTemplates[slot].orEmpty()
+    }
+
+    fun itemsForDate(calendar: Calendar): List<Exercise> =
+        slotForDate(calendar)?.let(::itemsForSlot).orEmpty()
+
+    /** 今日页只修改所选日期对应的计划项目，同名项目可使用不同器材。 */
+    fun updateExerciseNote(calendar: Calendar, id: Long, note: String) {
+        val slot = slotForDate(calendar) ?: return
+        val current = itemsForSlot(slot).firstOrNull { it.id == id } ?: return
+        val updated = current.copy(note = note.trim())
+        if (updated == current) return
+        when (scheduleMode) {
+            ScheduleMode.WEEKLY -> updateExercise(slot, updated)
+            ScheduleMode.CYCLE -> updateCycleExercise(slot, updated)
+        }
     }
 
     /**
@@ -221,11 +238,12 @@ object GymRepository {
         sets: Int,
         detail: String,
         weightKg: Double? = null,
-        restSeconds: Int? = null
+        restSeconds: Int? = null,
+        note: String = ""
     ) {
         val id = nextId++
         templates = templates + (weekday to (templates[weekday].orEmpty() +
-            Exercise(id, name, sets, detail, weightKg, restSeconds?.takeIf { it > 0 })))
+            Exercise(id, name, sets, detail, weightKg, restSeconds?.takeIf { it > 0 }, note.trim())))
         if (weightKg != null) {
             appendWeightRecord(name, weightKg)
         } else {
@@ -245,7 +263,7 @@ object GymRepository {
         }
 
         templates = templates + (weekday to templates[weekday].orEmpty().map {
-            if (it.id == exercise.id) exercise else it
+            if (it.id == exercise.id) exercise.copy(note = exercise.note.trim()) else it
         })
 
         // 重量发生变化（含首次填写）→ 追加历史记录，并同步其它星期里的同名项目
@@ -505,12 +523,13 @@ object GymRepository {
         sets: Int,
         detail: String,
         weightKg: Double? = null,
-        restSeconds: Int? = null
+        restSeconds: Int? = null,
+        note: String = ""
     ) {
         val id = nextId++
         cycleTemplates = cycleTemplates +
             (slot to (cycleTemplates[slot].orEmpty() +
-                Exercise(id, name, sets, detail, weightKg, restSeconds?.takeIf { it > 0 })))
+                Exercise(id, name, sets, detail, weightKg, restSeconds?.takeIf { it > 0 }, note.trim())))
         if (weightKg != null) appendWeightRecord(name, weightKg) else save()
     }
 
@@ -526,7 +545,7 @@ object GymRepository {
 
         cycleTemplates = cycleTemplates +
             (slot to cycleTemplates[slot].orEmpty().map {
-                if (it.id == exercise.id) exercise else it
+                if (it.id == exercise.id) exercise.copy(note = exercise.note.trim()) else it
             })
 
         if (old != null && exercise.weightKg != null && exercise.weightKg != old.weightKg) {
@@ -988,6 +1007,7 @@ object GymRepository {
         .put("detail", detail)
         .put("weight", weightKg ?: JSONObject.NULL)
         .put("rest", restSeconds ?: JSONObject.NULL)
+        .put("note", note)
 
     private fun JSONObject.toExercise(): Exercise {
         // 兼容旧版本 reps(数字) 字段
@@ -1012,7 +1032,8 @@ object GymRepository {
             sets = optInt("sets", 0),
             detail = migratedDetail,
             weightKg = weight,
-            restSeconds = rest
+            restSeconds = rest,
+            note = if (isNull("note")) "" else optString("note")
         )
     }
 }

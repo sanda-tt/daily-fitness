@@ -25,14 +25,16 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,6 +53,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +69,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -108,6 +112,7 @@ fun TodayScreen(
     val calendar = DateUtils.dateForOffset(selectedOffset)
     val dateKey = DateUtils.dateKey(calendar)
     val items = GymRepository.itemsForDate(calendar)
+    var editingNoteId by rememberSaveable(dateKey) { mutableStateOf<Long?>(null) }
     val counts = GymRepository.completedCounts(dateKey)
     val targetOf: (Exercise) -> Int = { it.sets.coerceAtLeast(1) }
     val doneCount = items.count { (counts[it.id] ?: 0) >= targetOf(it) }
@@ -247,7 +252,8 @@ fun TodayScreen(
                                 // 撤回一组：取消本次组歇
                                 RestTimer.cancelFor(dateKey, exercise.id)
                             },
-                            onOpenHistory = { onOpenRecord(exercise.name) }
+                            onOpenHistory = { onOpenRecord(exercise.name) },
+                            onEditNote = { editingNoteId = exercise.id }
                         )
                         if (index != items.lastIndex) {
                             HorizontalDivider(
@@ -270,6 +276,17 @@ fun TodayScreen(
           modifier = Modifier
               .align(Alignment.BottomCenter)
       )
+    }
+
+    items.firstOrNull { it.id == editingNoteId }?.let { exercise ->
+        ExerciseNoteDialog(
+            exercise = exercise,
+            onSave = { note ->
+                GymRepository.updateExerciseNote(calendar, exercise.id, note)
+                editingNoteId = null
+            },
+            onDismiss = { editingNoteId = null }
+        )
     }
 }
 
@@ -464,7 +481,8 @@ private fun SwipeExerciseRow(
     targetSets: Int,
     onAdvance: () -> Unit,
     onRetreat: () -> Unit,
-    onOpenHistory: () -> Unit
+    onOpenHistory: () -> Unit,
+    onEditNote: () -> Unit
 ) {
     val completed = doneSets >= targetSets
     val advance by rememberUpdatedState(onAdvance)
@@ -514,17 +532,17 @@ private fun SwipeExerciseRow(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (hasSets) 84.dp else 72.dp)
             .clipToBounds()
     ) {
         val maxDragPx = with(density) { maxWidth.toPx() * 0.45f }
+        val maxInfoWidth = maxWidth * 0.42f
 
         // 右侧：左滑露出 —— 推进 / 完成
         Box(
             modifier = Modifier
-                .align(Alignment.CenterEnd)
+                .matchParentSize()
+                .wrapContentWidth(Alignment.End)
                 .width(maxWidth * 0.5f)
-                .fillMaxHeight()
                 .background(if (completed) AppUndoGray else AppPink),
             contentAlignment = Alignment.CenterEnd
         ) {
@@ -555,9 +573,9 @@ private fun SwipeExerciseRow(
         if (doneSets > 0) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.CenterStart)
+                    .matchParentSize()
+                    .wrapContentWidth(Alignment.Start)
                     .width(maxWidth * 0.5f)
-                    .fillMaxHeight()
                     .background(AppUndoGray),
                 contentAlignment = Alignment.CenterStart
             ) {
@@ -584,7 +602,8 @@ private fun SwipeExerciseRow(
         // 前景内容
         Row(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .heightIn(min = if (hasSets) 84.dp else 72.dp)
                 .offset { IntOffset(offsetX.roundToInt(), 0) }
                 .background(AppCardWhite)
                 .pointerInput(exercise.id, doneSets, targetSets) {
@@ -613,22 +632,28 @@ private fun SwipeExerciseRow(
                 .pointerInput(exercise.id) {
                     detectTapGestures(onTap = { openHistory() })
                 }
-                .padding(horizontal = 18.dp),
+                .padding(horizontal = 18.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             SetBadge(done = doneSets, target = targetSets, completed = completed)
             Spacer(Modifier.width(13.dp))
-            Text(
-                text = exercise.name,
-                fontSize = 16.sp,
-                color = if (completed) AppCompletedGray else AppTextDark,
-                textDecoration = if (completed) TextDecoration.LineThrough else null,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = exercise.name,
+                    fontSize = 16.sp,
+                    color = if (completed) AppCompletedGray else AppTextDark,
+                    textDecoration = if (completed) TextDecoration.LineThrough else null,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                ExerciseNotePreview(exercise, onEditNote)
+            }
             Spacer(Modifier.width(8.dp))
-            Column(horizontalAlignment = Alignment.End) {
+            Column(
+                modifier = Modifier.widthIn(max = maxInfoWidth),
+                horizontalAlignment = Alignment.End
+            ) {
                 val info = buildAnnotatedString {
                     exercise.weightKg?.let {
                         withStyle(SpanStyle(color = if (completed) AppCompletedGray else AppPink)) {
@@ -643,7 +668,7 @@ private fun SwipeExerciseRow(
                     }
                 }
                 if (info.isNotEmpty()) {
-                    Text(text = info, fontSize = 14.sp)
+                    Text(text = info, fontSize = 14.sp, textAlign = TextAlign.End)
                 }
                 if (hasSets && targetSets <= 8) {
                     if (info.isNotEmpty()) Spacer(Modifier.height(7.dp))
@@ -653,8 +678,42 @@ private fun SwipeExerciseRow(
         }
 
         // 特效层（最上方，不拦截手势）
-        StampEffectLayer(stampEvent)
-        UndoLabelLayer(undoMsg, hasSets)
+        Box(Modifier.matchParentSize()) {
+            StampEffectLayer(stampEvent)
+            UndoLabelLayer(undoMsg, hasSets)
+        }
+    }
+}
+
+@Composable
+private fun ExerciseNotePreview(exercise: Exercise, onEdit: () -> Unit) {
+    val hasNote = exercise.note.isNotBlank()
+    Row(
+        modifier = Modifier
+            .heightIn(min = 28.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(
+                role = Role.Button,
+                onClickLabel = if (hasNote) "编辑备注" else "添加备注",
+                onClick = onEdit
+            ),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_note),
+            contentDescription = "${exercise.name}的器材备注",
+            tint = if (hasNote) AppPinkDeep else AppTextGray,
+            modifier = Modifier.size(15.dp)
+        )
+        Text(
+            text = exercise.note.ifBlank { "备注" },
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            color = if (hasNote) AppTextDark.copy(alpha = 0.72f) else AppTextGray,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

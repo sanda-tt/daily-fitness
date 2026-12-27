@@ -10,6 +10,7 @@ package com.example.gym.data
  * @param weightKg     当前训练重量（公斤），null 表示不记录重量。
  * @param restSeconds  组间歇（秒），null 表示跟随设置页的全局默认组歇；
  *                     完成一组（非最后一组）后按此时长倒计时。
+ * @param note         这个计划项目的器材备注，如插销孔位、座椅档位。
  */
 data class Exercise(
     val id: Long,
@@ -17,7 +18,8 @@ data class Exercise(
     val sets: Int = 0,
     val detail: String = "",
     val weightKg: Double? = null,
-    val restSeconds: Int? = null
+    val restSeconds: Int? = null,
+    val note: String = ""
 ) {
     /** 项目规格的展示文本，例如 "4×6～10"、"2组"、"30分钟" */
     val planText: String

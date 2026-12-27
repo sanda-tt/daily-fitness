@@ -49,6 +49,36 @@ class CycleUiRegressionTest {
     }
 
     @Test
+    fun equipmentNoteCanBeEditedFromTodayAndSettings() {
+        openCleanSettings()
+        compose.onNodeWithText("今日").performClick()
+        val note = "插销第 6 孔，座椅第 3 档"
+        val preview = compose.onNodeWithContentDescription("史密斯卧推的器材备注")
+        preview.performTouchInput { click() }
+        compose.onNode(hasSetTextAction()).performTextReplacement(note)
+        compose.onNodeWithText("保存").performClick()
+        preview.assertTextEquals(note)
+        screenshot("note-today")
+
+        preview.performTouchInput { click() }
+        compose.onNodeWithContentDescription("清空备注").performClick()
+        compose.onNodeWithText("取消").performClick()
+        preview.assertTextEquals(note)
+        compose.onNodeWithText("史密斯卧推").performTouchInput { click() }
+        compose.onNodeWithText("还没有重量记录", substring = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("返回").performClick()
+
+        compose.onNodeWithText("设置").performClick()
+        scrollToText("史密斯卧推").performClick()
+        val editor = compose.onNode(hasSetTextAction() and hasText(note))
+        editor.performScrollTo().performTextReplacement("座椅第 4 档")
+        screenshot("note-settings")
+        compose.onNodeWithText("保存").performClick()
+        compose.onNodeWithText("今日").performClick()
+        preview.assertTextEquals("座椅第 4 档")
+    }
+
+    @Test
     fun switchingSplitAndReturningToTodayShowsUpperBody() {
         openCleanSettings()
         scrollToText("二分化 · 练2休1").performClick()
